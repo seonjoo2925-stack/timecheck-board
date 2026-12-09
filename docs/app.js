@@ -1,7 +1,12 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
-const key = location.hash.slice(1);
+const fragment=location.hash.slice(1);
+const teamLink=/^team=([a-f0-9]{32})$/.exec(fragment);
+const key=teamLink?'':fragment;
+const teamPref='tc-team:'+Store.scope;
+let team=teamLink?.[1] || stored(localStorage,teamPref,'');
+let listing=false;
 const historyKey = 'tc-history:'+Store.scope;
 const draftKey = 'tc-draft:'+Store.scope+':'+key;
 let state, selected='', adds=[], removes=[], flight=null, busy=false, syncing=null, timer;
@@ -24,13 +29,64 @@ function renderHistory() {
   const entries=stored(localStorage,historyKey,[]);
   const host=$('history');host.replaceChildren();
   if (!entries.length) {
+    if(Store.shared){host.parentElement.hidden=true;return;}
     const p=document.createElement('p');p.className='empty';p.textContent='이 기기에서 열어 본 검사표가 없습니다.';host.append(p);
   }
+  renderRows(host,entries);
+}
+function renderRows(host,entries) {
   for (const item of entries) {
     const b=document.createElement('button'), title=document.createElement('strong'), info=document.createElement('span');
     title.textContent=item.meta.part;info.textContent=item.meta.date+' · '+item.meta.line+' · '+item.meta.qty.toLocaleString('ko-KR')+'개';
     b.className='history-row';b.append(title,info);b.onclick=()=>go(item.key);host.append(b);
   }
+}
+function rememberTeam(value) {
+  team=value;
+  try { localStorage.setItem(teamPref,JSON.stringify(value)); } catch {}
+}
+async function loadDirectory(credentials) {
+  if(listing)return;
+  listing=true;$('reloadTeam').disabled=true;
+  try {
+    const res=await Store.request({action:'directory',...credentials});
+    rememberTeam(res.team);
+    $('connectTeam').hidden=true;$('copyTeam').hidden=false;$('reloadTeam').hidden=false;
+    $('teamBoards').replaceChildren();renderRows($('teamBoards'),res.boards);
+    $('directoryStatus').textContent=res.boards.length?'최근 등록순 · '+res.boards.length+'건':'공동 저장소에 등록된 검사표가 없습니다.';
+  } catch(e) {
+    $('directoryStatus').textContent=e.message;$('connectTeam').hidden=false;
+    throw e;
+  } finally {listing=false;$('reloadTeam').disabled=false;}
+}
+$('connectTeam').onclick=()=>formDialog('공동 검사표 목록 연결',[inputField('code','검사표 등록 코드','password','',100)],async form=>{
+  await loadDirectory({code:String(form.get('code')).trim()});
+},'목록 열기');
+$('copyTeam').onclick=async()=>{
+  const url=new URL(location.href);url.hash='team='+team;
+  try {await navigator.clipboard.writeText(url.href);notify('현장 공용 링크를 복사했습니다.');}
+  catch {window.prompt('현장 공용 링크를 복사하세요.',url.href);}
+};
+$('reloadTeam').onclick=()=>loadDirectory({team}).catch(err);
+async function showLocalBoards() {
+  const moved=stored(localStorage,'tc-moved:'+Store.scope,[]);
+  const keys=(await Store.localBoards()).filter(k=>!moved.includes(k));
+  const history=stored(localStorage,'tc-history:local',[]);
+  for (const localKey of keys) {
+    const item=history.find(entry=>entry.key===localKey);
+    const snapshot=item || await Store.readLocal(localKey);
+    const button=document.createElement('button');
+    button.className='history-row';button.textContent=snapshot.meta.part+' · '+snapshot.meta.date+' · 공동 목록으로 옮기기';
+    button.onclick=()=>formDialog('검사표 공동 등록',[inputField('code','검사표 등록 코드','password','',100)],async form=>{
+      const doc=await Store.readLocal(localKey);
+      const res=await Store.request({action:'create',key:localKey,meta:doc.meta,image:doc.image,events:doc.events,code:String(form.get('code')).trim()});
+      rememberTeam(res.team);
+      try {localStorage.setItem('tc-moved:'+Store.scope,JSON.stringify([...moved,localKey]));} catch {}
+      go(localKey);
+    },'공동 목록으로 옮기기');
+    $('localBoards').append(button);
+  }
+  $('recover').hidden=!keys.length;
 }
 function decode(src) {
   return new Promise((resolve,reject)=>{
@@ -67,7 +123,8 @@ $('createForm').onsubmit=async e=>{
   const target=createKey;
   try {
     const meta=TC.metadata({part:$('part').value,qty:$('qty').valueAsNumber,line:$('line').value,date:$('date').value});
-    await Store.request({action:'create',key:target,meta,image:upload,code:$('code').value});
+    const created=await Store.request({action:'create',key:target,meta,image:upload,code:$('code').value.trim()});
+    if(created?.team) rememberTeam(created.team);
     go(target);
   } catch(e){err(e);} finally{busy=false;$('createBtn').disabled=false;$('createBtn').textContent='검사표 등록';}
 };
@@ -183,7 +240,7 @@ $('editMeta').onclick=()=>{
   });
 };
 $('plus').onclick=()=>board.scale(1.4);$('minus').onclick=()=>board.scale(1/1.4);$('fit').onclick=()=>board.fit();
-$('homeBtn').onclick=()=>go('');
+$('homeBtn').onclick=()=>go(team?'team='+team:'');
 $('share').onclick=async()=>{
   try{await navigator.clipboard.writeText(location.href);notify('검사표 링크를 복사했습니다.');}
   catch {window.prompt('검사표 공유 링크를 복사하세요.',location.href);}
@@ -200,10 +257,20 @@ async function start() {
   $('mode').textContent=Store.shared?'Google 공동 저장':'이 기기 전용';
   $('localNote').hidden=Store.shared;$('codeField').hidden=!Store.shared;$('code').required=Store.shared;
   const now=new Date();$('date').value=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
-  if(!key){renderHistory();return;}
+  if(!key){
+    renderHistory();
+    if(Store.shared){
+      $('directory').hidden=false;
+      $('directoryStatus').textContent='작업자는 담당자가 전달한 현장 공용 링크를 열어 주세요. 등록 담당자는 등록 코드로 목록을 연결할 수 있습니다.';
+      showLocalBoards().catch(err);
+      const refresh=()=>{if(team && !document.hidden && !$('dialog').open)loadDirectory({team}).catch(()=>{});};
+      refresh();setInterval(refresh,20000);document.addEventListener('visibilitychange',refresh);
+    }
+    return;
+  }
   $('home').hidden=true;$('work').hidden=false;$('syncStatus').textContent='검사표 불러오는 중…';
   for(const id of ['save','newWorker','editMeta','download','undo','workers','share']) $(id).disabled=true;
-  try {TC.uid(key);await sync(true);}
+  try {await sync(true);}
   catch(e){err(e);$('syncStatus').textContent='검사표를 열 수 없습니다. 링크 또는 연결을 확인한 뒤 새로고침하세요.';return;}
   const refresh=()=>{if(!busy && !document.hidden) sync().catch(()=>{});};
   setInterval(refresh,Store.shared?12000:3000);

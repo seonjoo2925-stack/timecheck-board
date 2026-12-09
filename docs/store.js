@@ -40,7 +40,6 @@ const Store = (() => {
     });
   }
   async function request(req) {
-    TC.uid(req.key);
     if (!endpoint) return local(req);
     if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint)) throw new Error('config.js에 배포된 Google 웹 앱의 /exec 주소를 입력하세요.');
     let result;
@@ -53,5 +52,13 @@ const Store = (() => {
     if (result.error) throw new Error(result.error);
     return result;
   }
-  return {request,shared:Boolean(endpoint),scope:endpoint || 'local'};
+  async function localBoards() {
+    const db=await openLocal();
+    return new Promise((resolve,reject)=>{
+      const keys=db.transaction('boards').objectStore('boards').getAllKeys();
+      keys.onsuccess=()=>resolve(keys.result);
+      keys.onerror=()=>reject(keys.error);
+    });
+  }
+  return {request,localBoards,readLocal:key=>local({action:'sync',key,image:true}),shared:Boolean(endpoint),scope:endpoint || 'local'};
 })();

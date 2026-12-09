@@ -29,38 +29,88 @@ function findRecord_(tab, key) {
   if (last < 2) return null;
   return tab.getRange(2,1,last-1,1).createTextFinder(key).matchEntireCell(true).findNext();
 }
+function hex_(bytes) {
+  return bytes.map(b => ('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+}
+function sign_(label,secret) {
+  return hex_(Utilities.computeHmacSha256Signature(label,secret)).slice(0,32);
+}
+function boardKey_(input,secret) {
+  if (typeof input === 'string' && /^[a-f0-9]{64}\.[a-f0-9]{32}$/.test(input)) {
+    const [key,signature] = input.split('.');
+    if (sign_('board:'+key,secret) === signature) return key;
+    throw new Error('유효하지 않은 검사표 링크입니다.');
+  }
+  return hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,TC.uid(input)));
+}
+function listBoards_(book,secret) {
+  const boards=book.getSheetByName('검사표');
+  const n=boards.getLastRow()-1;
+  if (!n) return [];
+  const cols=Math.min(3,boards.getMaxColumns());
+  return boards.getRange(2,1,n,cols).getValues().reverse().map(([id,original,current])=>{
+    const meta=JSON.parse(current || original);
+    if (!current) {
+      const log=book.getSheetByName('기록_'+id.slice(0,32));
+      for (const event of events_(log,0)) if (event.kind==='meta') Object.assign(meta,event.patch);
+    }
+    return {key:id+'.'+sign_('board:'+id,secret),meta};
+  });
+}
+function dispatch_(req) {
+  const props=PropertiesService.getScriptProperties();
+  const secret=props.getProperty('CREATE_KEY');
+  if (!secret) throw new Error('저장소 초기화가 필요합니다.');
+  const team=sign_('directory:v1',secret);
+  const book=SpreadsheetApp.openById(props.getProperty('BOOK_ID'));
+  if (req.action==='directory') {
+    if (req.team!==team && req.code!==secret) throw new Error('담당자가 공유한 현장 공용 링크 또는 등록 코드를 확인하세요.');
+    return {team,boards:listBoards_(book,secret)};
+  }
+  if (req.action==='create') TC.uid(req.key);
+  const key=boardKey_(req.key,secret);
+  if (req.action==='sync') return read_(book,key,req);
+  const lock=LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    if (req.action==='create') {
+      if (req.code!==secret) throw new Error('검사표 등록 코드를 확인하세요.');
+      create_(book,key,req);
+      return {ok:true,team};
+    }
+    if (req.action==='change') return change_(book,key,req);
+    throw new Error('지원하지 않는 요청입니다.');
+  } finally { try {SpreadsheetApp.flush();} finally {lock.releaseLock();} }
+}
 function doPost(e) {
   let result;
-  try {
-    const req = JSON.parse(e.postData.contents);
-    const props = PropertiesService.getScriptProperties();
-    const book = SpreadsheetApp.openById(props.getProperty('BOOK_ID'));
-    TC.uid(req.key);
-    // 공유 링크의 비밀값은 시트에 기록하지 않는다.
-    const key = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,req.key)
-      .map(b => ('0'+((b+256)%256).toString(16)).slice(-2)).join('');
-    if (req.action === 'sync') result = read_(book,key,req);
-    else {
-      const lock = LockService.getScriptLock();
-      lock.waitLock(25000);
-      try {
-        if (req.action === 'create') {
-          if (!req.code || req.code !== props.getProperty('CREATE_KEY')) throw new Error('검사표 등록 코드를 확인하세요.');
-          create_(book,key,req);
-          result = {ok:true};
-        } else if (req.action === 'change') {
-          result = change_(book,key,req);
-        } else throw new Error('지원하지 않는 요청입니다.');
-      } finally { try { SpreadsheetApp.flush(); } finally { lock.releaseLock(); } }
-    }
-  } catch (error) { result = {error:String(error.message || error)}; }
+  try {result=dispatch_(JSON.parse(e.postData.contents));}
+  catch (error) {result={error:String(error.message || error)};}
   return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+}
+function currentColumn_(boards) {
+  if (boards.getMaxColumns()<3) boards.insertColumnAfter(2);
+  if (!boards.getRange(1,3).getValue()) boards.getRange(1,3).setValue('현재 생산정보 JSON');
+}
+function importLog_(meta,events) {
+  const state=TC.initial(meta), rows=[], ids=new Set();
+  for (const source of events || []) {
+    const cmd={...source,name:source.worker?.name,before:state.meta};
+    const event=TC.eventFor(state,cmd);
+    if (!event || ids.has(event.id)) throw new Error('기기에 저장된 작업 기록을 확인하세요.');
+    ids.add(event.id);
+    event.time=new Date(source.time).toISOString();
+    TC.apply(state,event);
+    rows.push([event.id,JSON.stringify(event)]);
+  }
+  return {rows,meta:state.meta};
 }
 function create_(book,key,req) {
   const boards = book.getSheetByName('검사표');
   if (findRecord_(boards,key)) return;
   const meta = TC.metadata(req.meta);
   const image = TC.checkImage(req.image);
+  const imported=importLog_(meta,req.events);
   const tab = book.getSheetByName('원본이미지');
   const pieces = image.match(/.{1,40000}/g);
   // 순번과 접두사를 함께 저장해 숫자/수식 자동 변환을 예방한다.
@@ -72,9 +122,16 @@ function create_(book,key,req) {
   const missing = last+rows.length-tab.getMaxRows();
   if (missing>0) tab.insertRowsAfter(tab.getMaxRows(),missing);
   tab.getRange(last+1,1,rows.length,3).setValues(rows);
-  ensureTab_(book,'기록_'+key.slice(0,32),['변경 ID','작업 기록 JSON']);
+  const log=ensureTab_(book,'기록_'+key.slice(0,32),['변경 ID','작업 기록 JSON']);
+  if (log.getLastRow()>1) log.getRange(2,1,log.getLastRow()-1,2).clearContent();
+  if (imported.rows.length) {
+    const extra=imported.rows.length+1-log.getMaxRows();
+    if (extra>0) log.insertRowsAfter(log.getMaxRows(),extra);
+    log.getRange(2,1,imported.rows.length,2).setValues(imported.rows);
+  }
+  currentColumn_(boards);
   SpreadsheetApp.flush();
-  boards.appendRow([key,JSON.stringify(meta)]);
+  boards.appendRow([key,JSON.stringify(meta),JSON.stringify(imported.meta)]);
 }
 function context_(book,key) {
   const boards = book.getSheetByName('검사표');
@@ -107,6 +164,12 @@ function change_(book,key,req) {
     const state = events_(ctx.log,0).reduce(TC.apply,TC.initial(ctx.meta));
     const event = TC.eventFor(state,req.cmd);
     if (event) ctx.log.appendRow([id,JSON.stringify(event)]);
+  }
+  if (req.cmd.kind==='meta') {
+    const boards=book.getSheetByName('검사표');
+    currentColumn_(boards);
+    const updated=events_(ctx.log,0).reduce(TC.apply,TC.initial(ctx.meta)).meta;
+    boards.getRange(findRecord_(boards,key).getRow(),3).setValue(JSON.stringify(updated));
   }
   return {ok:true};
 }

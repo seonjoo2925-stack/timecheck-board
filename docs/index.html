@@ -22,6 +22,14 @@
 <header><div class="shell mast"><div class="brand"><svg><use href="#i-brand"/></svg>타임체크</div><span class="mast-divider"></span><span class="mast-label">검사 작업대</span><span id="mode" class="mode"></span></div></header>
 <main class="shell">
   <section id="home">
+    <section id="directory" class="recent directory" hidden>
+      <div class="workhead"><h1>공동 검사표</h1><div class="actions">
+        <button id="connectTeam">등록 코드로 목록 연결</button>
+        <button id="copyTeam" hidden>현장 공용 링크 복사</button><button id="reloadTeam" hidden>목록 새로고침</button>
+      </div></div>
+      <p id="directoryStatus" role="status"></p><div id="teamBoards"></div>
+    </section>
+    <section id="recover" class="recent" hidden><h2>이 PC에만 저장한 검사표</h2><p>옮길 검사표를 선택하면 원본 이미지와 저장된 스티커를 공동 목록에 등록합니다.</p><div id="localBoards"></div></section>
     <div class="intro"><h1>검사표 등록</h1><p>검사할 이미지를 선택하고 이번 생산 건의 정보를 입력하세요.</p></div>
     <form id="createForm" class="card create">
       <div class="upload-col">
