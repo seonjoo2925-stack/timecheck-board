@@ -7,7 +7,7 @@ let key=teamLink?'':fragment;
 const teamPref='tc-team:'+Store.scope;
 let team=teamLink?.[1] || stored(localStorage,teamPref,'');
 let listing=false;
-const historyKey = 'tc-history:'+Store.scope;
+const workerPref='tc-worker:'+Store.scope;
 const draftKey = ()=>'tc-draft:'+Store.scope+':'+key;
 let state, selected='', adds=[], removes=[], flight=null, busy=false, syncing=null, timer;
 let upload, selection=0, createKey=uid();
@@ -29,19 +29,14 @@ async function go(next) {
   await openBoard();
 }
 window.addEventListener('hashchange',()=>location.reload());
-function remember(meta) {
-  const entries=stored(localStorage,historyKey,[]).filter(item=>item.key!==key);
-  try { localStorage.setItem(historyKey,JSON.stringify([{key,meta},...entries].slice(0,30))); } catch {}
-}
-function renderHistory() {
-  const entries=stored(localStorage,historyKey,[]);
-  const host=$('history');host.replaceChildren();
-  host.parentElement.hidden=false;
-  if (!entries.length) {
-    if(Store.shared){host.parentElement.hidden=true;return;}
-    const p=document.createElement('p');p.className='empty';p.textContent='이 기기에서 열어 본 검사표가 없습니다.';host.append(p);
+async function listLocalBoards(){
+  const entries=[];
+  for(const localKey of await Store.localBoards()){
+    const doc=await Store.readLocal(localKey);
+    entries.push({key:localKey,meta:doc.events.reduce(TC.apply,TC.initial(doc.meta)).meta});
   }
-  renderRows(host,entries);
+  $('localDirectory').hidden=false;
+  $('savedBoards').replaceChildren();renderRows($('savedBoards'),entries);
   filterRows();
 }
 function filterRows(){
@@ -157,6 +152,27 @@ function persist() {
   try { sessionStorage.setItem(draftKey(),JSON.stringify({selected,adds,removes,flight})); }
   catch { notify('이 탭의 임시 보관이 제한되어 있습니다. 탭을 닫기 전에 저장하세요.',true); }
 }
+function chooseWorker(worker){
+  selected=worker.id;
+  try{localStorage.setItem(workerPref,JSON.stringify(worker.name));}catch{}
+  persist();
+}
+async function restoreWorker(){
+  const current=state.workers.find(w=>w.id===selected);
+  const name=stored(localStorage,workerPref,'');
+  if(!name){if(current)chooseWorker(current);return;}
+  // An unfinished batch must retain its original author until it is saved.
+  if(count() || flight)return;
+  let worker=state.workers.find(w=>w.name===name);
+  if(!worker){
+    selected='';
+    await Store.request({action:'change',key,cmd:{id:uid(),kind:'worker',name}});
+    const delta=await Store.request({action:'sync',key,since:state.version});
+    delta.events.forEach(event=>TC.apply(state,event));
+    worker=state.workers.find(w=>w.name===name);
+  }
+  if(worker){selected=worker.id;persist();}
+}
 const count=()=>adds.length+removes.length;
 function visibleMarks() {
   const hidden=new Set(removes), existing=new Set(state.stickers.map(s=>s.id));
@@ -199,7 +215,9 @@ async function sync(first=false) {
     }
     res.events.forEach(event=>TC.apply(state,event));
     if(selected && !state.workers.some(w=>w.id===selected)) selected='';
-    if(first || res.events.some(e=>e.kind==='meta')) remember(state.meta);
+    if(first) {
+      try{await restoreWorker();}catch(e){notify('이름 자동 선택 실패 · '+e.message,true);}
+    }
     $('syncStatus').textContent=(Store.shared?'공동 검사표':'이 기기 전용')+' · '+new Date().toLocaleTimeString('ko-KR')+' 확인';
     render();
   })().catch(e=>{$('syncStatus').textContent='갱신 실패 · 연결을 확인하세요';throw e;}).finally(()=>{syncing=null;});
@@ -221,7 +239,7 @@ $('pickWorker').onclick=()=>{
   select.name='worker';
   select.replaceChildren(...state.workers.map(w=>new Option(w.name,w.id)));
   select.value=selected || state.workers[0].id;label.append('작업자',select);
-  formDialog('이름 선택',[label],async form=>{selected=form.get('worker');persist();},'선택');
+  formDialog('이름 선택',[label],async form=>{chooseWorker(state.workers.find(w=>w.id===form.get('worker')));},'선택');
 };
 $('memo').onclick=()=>{
   const label=document.createElement('label'),area=document.createElement('textarea');
@@ -269,7 +287,7 @@ $('cancel').onclick=()=>$('dialog').close();
 $('newWorker').onclick=()=>{
   formDialog('작업자 이름 등록',[inputField('name','이름','text','',16)],async data=>{
     const name=String(data.get('name')).trim();await change({kind:'worker',id:uid(),name});
-    selected=state.workers.find(w=>w.name===name).id;persist();
+    chooseWorker(state.workers.find(w=>w.name===name));
   },'이름 등록');
 };
 $('editMeta').onclick=()=>{
@@ -285,7 +303,8 @@ $('editMeta').onclick=()=>{
 $('plus').onclick=()=>board.scale(1.4);$('minus').onclick=()=>board.scale(1/1.4);$('fit').onclick=()=>board.fit();
 $('register').onclick=()=>{$('registerError').textContent='';$('registerPopup').showModal();};
 $('lookup').onclick=()=>{
-  renderHistory();$('lookupPopup').showModal();$('query').focus();filterRows();
+  $('lookupPopup').showModal();$('query').focus();filterRows();
+  if(!Store.shared)listLocalBoards().catch(err);
   if(team && Store.shared)loadDirectory({team}).catch(err);
 };
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
@@ -305,7 +324,6 @@ async function start() {
   $('mode').textContent=Store.shared?'Google 공동 저장':'이 기기 전용';
   $('codeField').hidden=!Store.shared;$('code').required=Store.shared;
   const now=new Date();$('date').value=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
-  renderHistory();
     if(Store.shared){
       $('directory').hidden=false;
       $('directoryStatus').textContent='작업자는 담당자가 전달한 현장 공용 링크를 열어 주세요. 등록 담당자는 등록 코드로 목록을 연결할 수 있습니다.';
