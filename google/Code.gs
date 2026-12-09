@@ -6,9 +6,12 @@ function setup() {
   if (!props.getProperty('CREATE_KEY')) props.setProperty('CREATE_KEY',Utilities.getUuid());
   ensureTab_(book,'검사표',['검사표 ID','최초 생산정보 JSON']);
   ensureTab_(book,'원본이미지',['검사표 ID','순번','원본 데이터']);
+  const existingGuide = book.getSheetByName('운영안내');
   const guide = ensureTab_(book,'운영안내',['항목','내용']);
+  const savedCode = existingGuide ? guide.getRange('B2').getDisplayValue() : Utilities.getUuid();
+  guide.getRange('B2').setNumberFormat('@');
   guide.getRange(2,1,3,2).setValues([
-    ['검사표 등록 코드',props.getProperty('CREATE_KEY')],
+    ['검사표 등록 코드',savedCode],
     ['사용 방법','새 검사표를 개설할 때만 등록 코드를 입력하세요.'],
     ['작업자 접속','검사표 화면에서 링크 복사를 눌러 작업자에게 전달하세요.']
   ]);
@@ -57,6 +60,11 @@ function listBoards_(book,secret) {
     return {key:id+'.'+sign_('board:'+id,secret),meta};
   });
 }
+function validCode_(book,code) {
+  if (typeof code!=='string' || !code.trim()) return false;
+  const guide=book.getSheetByName('운영안내');
+  return !!guide && guide.getRange('B2').getDisplayValue().trim()===code.trim();
+}
 function dispatch_(req) {
   const props=PropertiesService.getScriptProperties();
   const secret=props.getProperty('CREATE_KEY');
@@ -64,7 +72,7 @@ function dispatch_(req) {
   const team=sign_('directory:v1',secret);
   const book=SpreadsheetApp.openById(props.getProperty('BOOK_ID'));
   if (req.action==='directory') {
-    if (req.team!==team && req.code!==secret) throw new Error('담당자가 공유한 현장 공용 링크 또는 등록 코드를 확인하세요.');
+    if (req.team!==team && !validCode_(book,req.code)) throw new Error('담당자가 공유한 현장 공용 링크 또는 등록 코드를 확인하세요.');
     return {team,boards:listBoards_(book,secret)};
   }
   if (req.action==='create') TC.uid(req.key);
@@ -74,7 +82,7 @@ function dispatch_(req) {
   lock.waitLock(25000);
   try {
     if (req.action==='create') {
-      if (req.code!==secret) throw new Error('검사표 등록 코드를 확인하세요.');
+      if (!validCode_(book,req.code)) throw new Error('검사표 등록 코드를 확인하세요.');
       create_(book,key,req);
       return {ok:true,team};
     }
