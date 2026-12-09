@@ -19,18 +19,18 @@
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="m9 14 6-6m-4 8-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m-2 8a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2"/></symbol>
 </defs></svg>
-<header><div class="shell mast"><div class="brand"><svg><use href="#i-brand"/></svg>타임체크</div><span class="mast-divider"></span><span class="mast-label">검사 작업대</span><span id="mode" class="mode"></span></div></header>
-<main class="shell">
-  <section id="home">
-    <section id="directory" class="recent directory" hidden>
-      <div class="workhead"><h1>공동 검사표</h1><div class="actions">
-        <button id="connectTeam">등록 코드로 목록 연결</button>
-        <button id="copyTeam" hidden>현장 공용 링크 복사</button><button id="reloadTeam" hidden>목록 새로고침</button>
-      </div></div>
-      <p id="directoryStatus" role="status"></p><div id="teamBoards"></div>
-    </section>
-    <section id="recover" class="recent" hidden><h2>이 PC에만 저장한 검사표</h2><p>옮길 검사표를 선택하면 원본 이미지와 저장된 스티커를 공동 목록에 등록합니다.</p><div id="localBoards"></div></section>
-    <div class="intro"><h1>검사표 등록</h1><p>검사할 이미지를 선택하고 이번 생산 건의 정보를 입력하세요.</p></div>
+<main class="station">
+  <div class="statusbar"><strong id="workPart">타임체크</strong><span id="details"></span><span id="mode"></span><span id="syncStatus"></span><strong id="dirty" role="status"></strong></div>
+  <div id="stage" class="stage"><canvas id="canvas" hidden aria-label="검사표 이미지"></canvas><p id="emptyStage">조회에서 검사표를 선택하거나 새로 등록하세요.</p></div>
+  <nav class="dock" aria-label="검사 작업">
+    <button id="register">등록</button><button id="lookup">조회</button><button id="editMeta">수정</button>
+    <button id="pickWorker">이름 선택</button><button id="newWorker">이름 생성</button><button id="memo">메모</button>
+    <button id="undo">되돌리기</button><button id="save" class="primary"><svg><use href="#i-save"/></svg>저장</button>
+    <button id="minus" aria-label="축소">−</button><button id="fit" title="화면 맞춤">100%</button><button id="plus" aria-label="확대">＋</button>
+    <button id="download">JPG</button><button id="share">링크 복사</button>
+  </nav>
+</main>
+<dialog id="registerPopup" class="large"><div class="popupHead"><h2>검사표 등록</h2><button data-close>닫기</button></div>
     <form id="createForm" class="card create">
       <div class="upload-col">
         <h2><svg><use href="#i-image"/></svg>검사표 이미지</h2>
@@ -51,24 +51,20 @@
         <button class="primary create-btn" type="submit" id="createBtn">검사표 등록</button>
       </div>
     </form>
-    <aside id="localNote" class="note" hidden>이 기기에서만 저장됩니다. 여러 PC에서 함께 사용하려면 Google 스프레드시트 연결이 필요합니다.</aside>
-    <section class="recent"><h2><svg><use href="#i-clock"/></svg>최근 열어 본 검사표</h2><div id="history"></div></section>
-  </section>
-  <section id="work" hidden>
-    <button class="textbtn" id="homeBtn">‹ 검사표 목록</button>
-    <div class="workhead"><div><h1 id="workPart">검사표</h1><p id="details"></p></div>
-      <div class="actions"><button id="editMeta">생산정보 수정</button><button id="share"><svg><use href="#i-link"/></svg>링크 복사</button><button id="download"><svg><use href="#i-down"/></svg>취합 JPG 다운로드</button></div>
-    </div>
-    <section class="card workcard">
-      <div class="toolbar">
-        <div class="identity"><label for="workers">작업자</label><select id="workers"><option value="">이름 선택</option></select><button id="newWorker">이름 등록</button></div>
-        <div class="actions"><span id="dirty" role="status"></span><button id="undo"><svg><use href="#i-back"/></svg>되돌리기</button><button id="save" class="primary"><svg><use href="#i-save"/></svg>저장</button></div>
-      </div>
-      <div class="stage" id="stage"><canvas id="canvas" aria-label="검사표 이미지. 작업자를 선택한 뒤 원하는 위치를 터치하세요."></canvas></div>
-      <div class="caption"><span id="syncStatus" role="status"></span><div class="zoom"><button id="minus" aria-label="축소">−</button><button id="fit" title="화면에 맞춤">100%</button><button id="plus" aria-label="확대">＋</button></div></div>
+<p id="registerError" role="alert"></p></dialog>
+<dialog id="lookupPopup" class="large"><div class="popupHead"><h2>검사표 조회</h2><button data-close>닫기</button></div>
+<label class="searchField">품번 검색<input id="query" type="search" placeholder="예: 8920"></label>
+    <section id="directory" class="recent directory" hidden>
+      <div class="workhead"><h1>공동 검사표</h1><div class="actions">
+        <button id="connectTeam">등록 코드로 목록 연결</button>
+        <button id="copyTeam" hidden>현장 공용 링크 복사</button><button id="reloadTeam" hidden>목록 새로고침</button>
+      </div></div>
+      <p id="directoryStatus" role="status"></p><div id="teamBoards"></div>
     </section>
-  </section>
-  <p id="message" class="message" role="status" hidden></p>
-</main>
+    <section id="recover" class="recent" hidden><h2>이 PC에만 저장한 검사표</h2><p>옮길 검사표를 선택하면 원본 이미지와 저장된 스티커를 공동 목록에 등록합니다.</p><div id="localBoards"></div></section>
+
+<section class="recent"><h2>최근 열어 본 검사표</h2><div id="history"></div></section>
+<p id="noMatches" hidden>일치하는 검사표가 없습니다.</p></dialog>
 <dialog id="dialog"><form id="dialogForm"><h2 id="dialogTitle"></h2><div id="dialogFields"></div><div class="actions"><button type="button" id="cancel">닫기</button><button class="primary" id="dialogOk">저장</button></div></form></dialog>
+<p id="message" class="message" role="status" hidden></p>
 </body></html>

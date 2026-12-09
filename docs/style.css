@@ -11,3 +11,24 @@ h1,h2,p{margin:0}h1{font-size:clamp(1.9rem,3vw,2.65rem);letter-spacing:-.075em;l
 .directory h1 {font-size:1.9rem}
 #teamBoards,#localBoards {display:grid;gap:8px}
 #directoryStatus,#recover p {color:var(--sub);line-height:1.6;margin:0 0 12px}
+
+html,body {height:100%;overflow:hidden}
+.station {height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.statusbar,.dock,.popupHead {display:flex;align-items:center;gap:10px}
+.statusbar {min-height:32px;padding:3px 12px;background:#133b37;color:#fff;font-size:.84rem;white-space:nowrap;overflow:hidden}
+.statusbar #workPart {overflow:hidden;text-overflow:ellipsis}
+.statusbar #mode {margin-left:auto}.statusbar #dirty {color:#c6eed6}
+.station .stage {height:auto;overflow:hidden;min-width:0}
+#emptyStage {position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#536961}
+.dock {flex-wrap:wrap;justify-content:center;gap:5px;padding:6px;background:white;border-top:1px solid var(--line)}
+.dock button {min-height:46px;padding:8px 13px}
+#pickWorker {max-width:180px;overflow:hidden}
+dialog {max-height:90dvh;overflow:auto}
+dialog.large {width:min(860px,96vw)}
+.popupHead {justify-content:space-between;margin-bottom:14px}
+.searchField {display:grid;gap:6px}
+.large .recent {margin:16px 0}.large .directory h1 {font-size:1.1rem}
+.large .drop {min-height:170px}
+textarea {font:inherit;padding:10px;resize:vertical;min-height:100px;border:1px solid var(--line);border-radius:6px}
+#registerError,.dialog-error {color:#96361c}
+@media(max-width:850px){.dock button{padding:5px 9px}.statusbar #syncStatus{display:none}}

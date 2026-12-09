@@ -20,11 +20,12 @@ var TC = (() => {
     return {part:label(input.part,60,'품번'), qty:quantity(input.qty), line:label(input.line,32,'라인'), date};
   }
   function initial(meta) {
-    return {meta:metadata(meta), workers:[], stickers:[], version:0};
+    return {meta:metadata(meta), workers:[], stickers:[], memo:'', version:0};
   }
   function apply(state,event) {
     if (event.kind === 'worker') state.workers.push(event.worker);
     if (event.kind === 'meta') Object.assign(state.meta,event.patch);
+    if (event.kind === 'memo') state.memo=event.text;
     if (event.kind === 'marks') {
       const removed = new Set(event.remove);
       state.stickers = state.stickers.filter(s => !removed.has(s.id)).concat(event.add);
@@ -34,6 +35,12 @@ var TC = (() => {
   }
   function eventFor(state,cmd) {
     const base = {id:uid(cmd.id), kind:cmd.kind, time:new Date().toISOString()};
+    if (cmd.kind==='memo') {
+      requireValue(typeof cmd.text==='string' && cmd.text.length<=2000,'메모는 2000자까지 입력할 수 있습니다.');
+      if (state.memo===cmd.text) return null;
+      requireValue(state.memo===cmd.previous,'다른 작업자가 메모를 변경했습니다. 창을 닫고 최신 메모를 확인하세요.');
+      return {...base,text:cmd.text,previous:state.memo};
+    }
     if (cmd.kind === 'worker') {
       const name = label(cmd.name,16,'이름');
       if (state.workers.some(w => w.name === name)) return null;

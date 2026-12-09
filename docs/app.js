@@ -3,12 +3,12 @@ const $ = id => document.getElementById(id);
 const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
 const fragment=location.hash.slice(1);
 const teamLink=/^team=([a-f0-9]{32})$/.exec(fragment);
-const key=teamLink?'':fragment;
+let key=teamLink?'':fragment;
 const teamPref='tc-team:'+Store.scope;
 let team=teamLink?.[1] || stored(localStorage,teamPref,'');
 let listing=false;
 const historyKey = 'tc-history:'+Store.scope;
-const draftKey = 'tc-draft:'+Store.scope+':'+key;
+const draftKey = ()=>'tc-draft:'+Store.scope+':'+key;
 let state, selected='', adds=[], removes=[], flight=null, busy=false, syncing=null, timer;
 let upload, selection=0, createKey=uid();
 function stored(storage,k,fallback) {
@@ -18,8 +18,16 @@ function notify(text,error=false) {
   const box=$('message');box.textContent=text;box.hidden=false;box.classList.toggle('error',error);
   clearTimeout(timer);timer=setTimeout(()=>box.hidden=true,error?12000:4000);
 }
-function err(e){notify(e.message || String(e),true);}
-function go(board) { location.hash=board; }
+function err(e){const text=e.message || String(e);if($('registerPopup').open)$('registerError').textContent=text;else notify(text,true);}
+async function go(next) {
+  if(syncing)await syncing.catch(()=>{});
+  for(const popup of document.querySelectorAll('dialog[open]'))popup.close();
+  history.pushState(null,'','#'+next);
+  key=next;state=null;selected='';adds=[];removes=[];flight=null;
+  $('canvas').hidden=true;$('emptyStage').hidden=false;
+  $('workPart').textContent='타임체크';$('details').textContent=$('dirty').textContent='';
+  await openBoard();
+}
 window.addEventListener('hashchange',()=>location.reload());
 function remember(meta) {
   const entries=stored(localStorage,historyKey,[]).filter(item=>item.key!==key);
@@ -28,17 +36,29 @@ function remember(meta) {
 function renderHistory() {
   const entries=stored(localStorage,historyKey,[]);
   const host=$('history');host.replaceChildren();
+  host.parentElement.hidden=false;
   if (!entries.length) {
     if(Store.shared){host.parentElement.hidden=true;return;}
     const p=document.createElement('p');p.className='empty';p.textContent='이 기기에서 열어 본 검사표가 없습니다.';host.append(p);
   }
   renderRows(host,entries);
+  filterRows();
 }
+function filterRows(){
+  const term=$('query').value.trim().toUpperCase();
+  const rows=[...$('lookupPopup').querySelectorAll('[data-part]')];
+  for(const row of rows){
+    const part=row.dataset.part.toUpperCase();
+    row.hidden=!!term && part!==term && !part.slice(3).includes(term);
+  }
+  $('noMatches').hidden=!term || rows.some(row=>!row.hidden);
+}
+$('query').oninput=filterRows;
 function renderRows(host,entries) {
   for (const item of entries) {
     const b=document.createElement('button'), title=document.createElement('strong'), info=document.createElement('span');
     title.textContent=item.meta.part;info.textContent=item.meta.date+' · '+item.meta.line+' · '+item.meta.qty.toLocaleString('ko-KR')+'개';
-    b.className='history-row';b.append(title,info);b.onclick=()=>go(item.key);host.append(b);
+    b.className='history-row';b.dataset.part=item.meta.part;b.append(title,info);b.onclick=()=>{if(item.key===key)$('lookupPopup').close();else go(item.key);};host.append(b);
   }
 }
 function rememberTeam(value) {
@@ -53,6 +73,7 @@ async function loadDirectory(credentials) {
     rememberTeam(res.team);
     $('connectTeam').hidden=true;$('copyTeam').hidden=false;$('reloadTeam').hidden=false;
     $('teamBoards').replaceChildren();renderRows($('teamBoards'),res.boards);
+    filterRows();
     $('directoryStatus').textContent=res.boards.length?'최근 등록순 · '+res.boards.length+'건':'공동 저장소에 등록된 검사표가 없습니다.';
   } catch(e) {
     $('directoryStatus').textContent=e.message;$('connectTeam').hidden=false;
@@ -77,6 +98,7 @@ async function showLocalBoards() {
     const snapshot=item || await Store.readLocal(localKey);
     const button=document.createElement('button');
     button.className='history-row';button.textContent=snapshot.meta.part+' · '+snapshot.meta.date+' · 공동 목록으로 옮기기';
+    button.dataset.part=snapshot.meta.part;
     button.onclick=()=>formDialog('검사표 공동 등록',[inputField('code','검사표 등록 코드','password','',100)],async form=>{
       const doc=await Store.readLocal(localKey);
       const res=await Store.request({action:'create',key:localKey,meta:doc.meta,image:doc.image,events:doc.events,code:String(form.get('code')).trim()});
@@ -87,6 +109,7 @@ async function showLocalBoards() {
     $('localBoards').append(button);
   }
   $('recover').hidden=!keys.length;
+  filterRows();
 }
 function decode(src) {
   return new Promise((resolve,reject)=>{
@@ -118,18 +141,20 @@ for (const name of ['dragover','dragleave','drop']) $('drop').addEventListener(n
 $('createForm').oninput=e=>{if(e.target.id!=='code') createKey=uid();};
 $('createForm').onsubmit=async e=>{
   e.preventDefault();if(busy) return;
-  if(!upload){notify('먼저 검사표 이미지를 선택하세요.',true);return;}
+  if(!upload){$('registerError').textContent='먼저 검사표 이미지를 선택하세요.';return;}
   busy=true;$('createBtn').disabled=true;$('createBtn').textContent='등록 중…';
   const target=createKey;
   try {
     const meta=TC.metadata({part:$('part').value,qty:$('qty').valueAsNumber,line:$('line').value,date:$('date').value});
     const created=await Store.request({action:'create',key:target,meta,image:upload,code:$('code').value.trim()});
     if(created?.team) rememberTeam(created.team);
+    $('createForm').reset();$('date').value=meta.date;
+    await chooseFile(null);
     go(target);
   } catch(e){err(e);} finally{busy=false;$('createBtn').disabled=false;$('createBtn').textContent='검사표 등록';}
 };
 function persist() {
-  try { sessionStorage.setItem(draftKey,JSON.stringify({selected,adds,removes,flight})); }
+  try { sessionStorage.setItem(draftKey(),JSON.stringify({selected,adds,removes,flight})); }
   catch { notify('이 탭의 임시 보관이 제한되어 있습니다. 탭을 닫기 전에 저장하세요.',true); }
 }
 const count=()=>adds.length+removes.length;
@@ -149,11 +174,13 @@ function render() {
   if(!state) return;
   const m=state.meta, marks=visibleMarks(), total=count();
   $('workPart').textContent=m.part;$('details').textContent=m.date+'  ·  '+m.line+'  ·  '+m.qty.toLocaleString('ko-KR')+'개';
-  const select=$('workers');
-  select.replaceChildren(new Option('이름 선택',''),...state.workers.map(w=>new Option(w.name,w.id)));
-  select.value=selected; const worker=state.workers.find(w=>w.id===selected);
-  select.style.borderLeft=worker?'7px solid '+worker.color:'';
-  select.disabled=busy || !!total;$('newWorker').disabled=busy || !!total;
+  const worker=state.workers.find(w=>w.id===selected);
+  $('pickWorker').textContent=worker?'이름 · '+worker.name:'이름 선택';
+  $('pickWorker').style.borderLeft=worker?'7px solid '+worker.color:'';
+  $('pickWorker').disabled=busy || !!total;$('newWorker').disabled=busy || !!total;
+  $('memo').textContent=state.memo?'메모 ●':'메모';$('memo').disabled=busy;
+  $('lookup').disabled=$('register').disabled=busy || !!total;
+  $('plus').disabled=$('minus').disabled=$('fit').disabled=false;
   $('undo').disabled=busy || !!flight || !selected || !marks.some(s=>s.worker===selected);
   $('save').disabled=busy || !total;$('save').lastChild.textContent=flight && !busy?'저장 재시도':'저장';
   $('dirty').textContent=busy?'처리 중…':flight?'저장 확인 필요':total?'미저장 '+total+'건':'저장 완료';
@@ -166,8 +193,8 @@ async function sync(first=false) {
   syncing=(async()=>{
     const res=await Store.request({action:'sync',key,since:state?.version || 0,image:first});
     if(first) {
-      const img=await decode(res.image);state=TC.initial(res.meta);board.load(img);
-      const draft=stored(sessionStorage,draftKey,{});
+      const img=await decode(res.image);state=TC.initial(res.meta);$('canvas').hidden=false;$('emptyStage').hidden=true;board.load(img);
+      const draft=stored(sessionStorage,draftKey(),{});
       selected=draft.selected || '';adds=draft.adds || [];removes=draft.removes || [];flight=draft.flight || null;
     }
     res.events.forEach(event=>TC.apply(state,event));
@@ -188,7 +215,23 @@ async function run(fn) {
   busy=true;render();
   try{await fn();}catch(e){err(e);}finally{busy=false;render();}
 }
-$('workers').onchange=e=>{selected=e.target.value;persist();render();};
+$('pickWorker').onclick=()=>{
+  if(!state.workers.length){$('newWorker').click();return;}
+  const label=document.createElement('label'),select=document.createElement('select');
+  select.name='worker';
+  select.replaceChildren(...state.workers.map(w=>new Option(w.name,w.id)));
+  select.value=selected || state.workers[0].id;label.append('작업자',select);
+  formDialog('이름 선택',[label],async form=>{selected=form.get('worker');persist();},'선택');
+};
+$('memo').onclick=()=>{
+  const label=document.createElement('label'),area=document.createElement('textarea');
+  const previous=state.memo;
+  area.name='memo';area.value=previous;area.maxLength=2000;label.append('공유 메모',area);
+  formDialog('검사표 메모',[label],async form=>{
+    try{await change({kind:'memo',id:uid(),previous,text:form.get('memo')});}
+    catch(e){await sync();throw e;}
+  });
+};
 $('undo').onclick=()=>{
   if(adds.length) adds.pop();
   else {
@@ -240,7 +283,12 @@ $('editMeta').onclick=()=>{
   });
 };
 $('plus').onclick=()=>board.scale(1.4);$('minus').onclick=()=>board.scale(1/1.4);$('fit').onclick=()=>board.fit();
-$('homeBtn').onclick=()=>go(team?'team='+team:'');
+$('register').onclick=()=>{$('registerError').textContent='';$('registerPopup').showModal();};
+$('lookup').onclick=()=>{
+  renderHistory();$('lookupPopup').showModal();$('query').focus();filterRows();
+  if(team && Store.shared)loadDirectory({team}).catch(err);
+};
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 $('share').onclick=async()=>{
   try{await navigator.clipboard.writeText(location.href);notify('검사표 링크를 복사했습니다.');}
   catch {window.prompt('검사표 공유 링크를 복사하세요.',location.href);}
@@ -255,25 +303,29 @@ $('download').onclick=()=>run(async()=>{
 });
 async function start() {
   $('mode').textContent=Store.shared?'Google 공동 저장':'이 기기 전용';
-  $('localNote').hidden=Store.shared;$('codeField').hidden=!Store.shared;$('code').required=Store.shared;
+  $('codeField').hidden=!Store.shared;$('code').required=Store.shared;
   const now=new Date();$('date').value=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
-  if(!key){
-    renderHistory();
+  renderHistory();
     if(Store.shared){
       $('directory').hidden=false;
       $('directoryStatus').textContent='작업자는 담당자가 전달한 현장 공용 링크를 열어 주세요. 등록 담당자는 등록 코드로 목록을 연결할 수 있습니다.';
       showLocalBoards().catch(err);
-      const refresh=()=>{if(team && !document.hidden && !$('dialog').open)loadDirectory({team}).catch(()=>{});};
-      refresh();setInterval(refresh,20000);document.addEventListener('visibilitychange',refresh);
+      if(teamLink)rememberTeam(teamLink[1]);
+      const refresh=()=>{if(team && $('lookupPopup').open && !document.hidden && !$('dialog').open)loadDirectory({team}).catch(()=>{});};
+      setInterval(refresh,20000);document.addEventListener('visibilitychange',refresh);
     }
-    return;
-  }
-  $('home').hidden=true;$('work').hidden=false;$('syncStatus').textContent='검사표 불러오는 중…';
-  for(const id of ['save','newWorker','editMeta','download','undo','workers','share']) $(id).disabled=true;
-  try {await sync(true);}
-  catch(e){err(e);$('syncStatus').textContent='검사표를 열 수 없습니다. 링크 또는 연결을 확인한 뒤 새로고침하세요.';return;}
-  const refresh=()=>{if(!busy && !document.hidden) sync().catch(()=>{});};
+  await openBoard();
+  const refresh=()=>{if(state && !busy && !document.hidden) sync().catch(()=>{});};
   setInterval(refresh,Store.shared?12000:3000);
   document.addEventListener('visibilitychange',refresh);
+}
+async function openBoard(){
+  for(const id of ['save','newWorker','editMeta','download','undo','pickWorker','share','memo','plus','minus','fit']) $(id).disabled=true;
+  if(!key){return;}
+  $('syncStatus').textContent='검사표 불러오는 중…';
+  $('register').disabled=$('lookup').disabled=true;
+  try {await sync(true);}
+  catch(e){err(e);$('syncStatus').textContent='검사표를 열 수 없습니다. 링크 또는 연결을 확인한 뒤 새로고침하세요.';return;}
+  finally { $('register').disabled=$('lookup').disabled=busy || !!count(); }
 }
 start().catch(err);
