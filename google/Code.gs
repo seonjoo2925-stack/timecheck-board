@@ -6,6 +6,14 @@ function setup() {
   if (!props.getProperty('CREATE_KEY')) props.setProperty('CREATE_KEY',Utilities.getUuid());
   ensureTab_(book,'검사표',['검사표 ID','최초 생산정보 JSON']);
   ensureTab_(book,'원본이미지',['검사표 ID','순번','원본 데이터']);
+  const guide = ensureTab_(book,'운영안내',['항목','내용']);
+  guide.getRange(2,1,3,2).setValues([
+    ['검사표 등록 코드',props.getProperty('CREATE_KEY')],
+    ['사용 방법','새 검사표를 개설할 때만 등록 코드를 입력하세요.'],
+    ['작업자 접속','검사표 화면에서 링크 복사를 눌러 작업자에게 전달하세요.']
+  ]);
+  guide.setColumnWidth(1,155);
+  guide.setColumnWidth(2,490);
 }
 function ensureTab_(book,name,headers) {
   const tab = book.getSheetByName(name) || book.insertSheet(name);
